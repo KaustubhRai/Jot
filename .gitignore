@@ -1,0 +1,25 @@
+# Build output
+build/
+*.dmg
+*.app
+
+# macOS
+.DS_Store
+
+# Xcode / Swift (if you add a project later)
+xcuserdata/
+DerivedData/
+*.xcuserstate
+.swiftpm/
+
+# Signing material — never commit these
+*.p12
+*.cer
+*.mobileprovision
+*.provisionprofile
+
+# Local env / editor
+.env
+.env.*
+.idea/
+.vscode/
