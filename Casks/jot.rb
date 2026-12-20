@@ -4,7 +4,7 @@
 # version and sha256 are updated automatically by .github/workflows/release.yml on each release.
 cask "jot" do
   version "2"
-  sha256 :no_check
+  sha256 "7afc1302222d052c30043fc997428512f293317f5592ad31285045f49e427548"
 
   url "https://github.com/KaustubhRai/Jot/releases/download/v#{version}/Jot-#{version}.dmg"
   name "Jot"
