@@ -1,9 +1,26 @@
 name: CI
 
+# Runs only when app code, tests or build files change (not for README, website or cask edits).
 on:
   push:
     branches: ["**"]
+    paths:
+      - "Sources/**"
+      - "Tests/**"
+      - "tools/**"
+      - "Info.plist"
+      - "build.sh"
+      - "test.sh"
+      - ".github/workflows/ci.yml"
   pull_request:
+    paths:
+      - "Sources/**"
+      - "Tests/**"
+      - "tools/**"
+      - "Info.plist"
+      - "build.sh"
+      - "test.sh"
+      - ".github/workflows/ci.yml"
 
 jobs:
   test:
