@@ -6,7 +6,7 @@ import UserNotifications
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUserNotificationCenterDelegate {
     private var statusItem: NSStatusItem!
-    private var hotKey: EventHotKeyRef?
+    private var appearanceObserver: NSKeyValueObservation?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMainMenu()
@@ -18,9 +18,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         menu.delegate = self
         statusItem.menu = menu
 
-        registerHotKey()
         if isBundledApp { UNUserNotificationCenter.current().delegate = self }
         Store.shared.load()
+        HotKeys.apply()
+
+        // Dark/Light Mode switches and displays plugged in/out: react only when they happen (no polling).
+        appearanceObserver = NSApp.observe(\.effectiveAppearance) { _, _ in
+            DispatchQueue.main.async { Store.shared.appearanceChanged() }
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+            Store.shared.displaysChanged()
+        }
+        Onboarding.shared.showIfFirstRun()
     }
 
     func applicationWillTerminate(_ notification: Notification) { Store.shared.saveNow() }
@@ -54,19 +63,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         done()
     }
 
-    // MARK: Global hotkey ⌃⌥N → quick capture (Carbon: no accessibility permission needed)
-
-    private func registerHotKey() {
-        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
-            DispatchQueue.main.async { QuickCapture.shared.toggle() }
-            return noErr
-        }, 1, &spec, nil, nil)
-        let id = EventHotKeyID(signature: OSType(0x4A4F_5421), id: 1) // 'JOT!'
-        RegisterEventHotKey(UInt32(kVK_ANSI_N), UInt32(controlKey | optionKey), id,
-                            GetApplicationEventTarget(), 0, &hotKey)
-    }
-
     // MARK: Status bar menu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -74,9 +70,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         menu.removeAllItems()
 
         let capture = item("Quick Capture…", #selector(quickCapture(_:)), symbol: "square.and.pencil")
-        capture.keyEquivalent = "n"
-        capture.keyEquivalentModifierMask = [.control, .option]
+        capture.toolTip = st.settings.captureKey.isOff ? nil : st.settings.captureKey.display
         menu.addItem(capture)
+        menu.addItem(item("Search…", #selector(commandPalette(_:)), symbol: "magnifyingglass"))
         menu.addItem(item("New Note", #selector(newNote(_:)), symbol: "plus"))
         menu.addItem(item("All Notes…", #selector(showLibrary(_:)), symbol: "rectangle.stack"))
         let n = st.trash.count
@@ -127,24 +123,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
 
         menu.addItem(.separator())
-        let settings = NSMenu()
-        let snap = item("Snap Notes to Edges", #selector(toggleSnap(_:)))
-        snap.state = st.settings.snap ? .on : .off
-        snap.toolTip = "Hold ⌥ while dragging to skip snapping"
-        settings.addItem(snap)
-        let spot = item("Show Notes in Spotlight", #selector(toggleSpotlight(_:)))
-        spot.state = st.settings.spotlight ? .on : .off
-        spot.toolTip = "Uses macOS’s on-device search index"
-        settings.addItem(spot)
-        let login = item("Open at Login", #selector(toggleLogin(_:)))
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        settings.addItem(login)
-        settings.addItem(.separator())
-        settings.addItem(item("Show Data Folder", #selector(showDataFolder(_:))))
-        let settingsItem = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
-        settingsItem.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-        settingsItem.submenu = settings
-        menu.addItem(settingsItem)
+        let settings = item("Settings…", #selector(showSettings(_:)), symbol: "gearshape")
+        settings.keyEquivalent = ","
+        menu.addItem(settings)
         menu.addItem(NSMenuItem(title: "Quit Jot", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
     }
 
@@ -157,6 +138,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     @objc func newNote(_ sender: Any?) { Store.shared.newNote() }
     @objc func quickCapture(_ sender: Any?) { QuickCapture.shared.show() }
+    @objc func commandPalette(_ sender: Any?) { CommandPalette.shared.show() }
+    @objc func showSettings(_ sender: Any?) { SettingsWindow.shared.show() }
     @objc private func openNote(_ s: NSMenuItem) { (s.representedObject as? NoteController)?.show(focus: true) }
     @objc private func trashNote(_ s: NSMenuItem) {
         if let c = s.representedObject as? NoteController { Store.shared.moveToTrash(c) }
@@ -186,27 +169,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         }
     }
 
-    @objc private func toggleSnap(_ s: Any?) { Store.shared.settings.snap.toggle(); Store.shared.saveSettings() }
-    @objc private func toggleSpotlight(_ s: Any?) {
-        Store.shared.settings.spotlight.toggle()
-        Store.shared.saveSettings()
-        Store.shared.saveNow()
-    }
-    @objc private func showDataFolder(_ s: Any?) {
-        NSWorkspace.shared.activateFileViewerSelecting([Store.shared.imagesDir.deletingLastPathComponent()])
-    }
-
-    @objc private func toggleLogin(_ s: Any?) {
-        do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-            else { try SMAppService.mainApp.register() }
-        } catch {
-            let a = NSAlert(error: error)
-            a.informativeText = "Install Jot to /Applications (./install.sh) and try again."
-            a.runModal()
-        }
-    }
-
     // MARK: Main menu (invisible for a menu bar app, but powers the keyboard shortcuts)
 
     private func buildMainMenu() {
@@ -225,9 +187,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             return it
         }
 
-        sub("Jot", [mi("Quit Jot", #selector(NSApplication.terminate(_:)), "q")])
+        sub("Jot", [mi("Settings…", #selector(showSettings(_:)), ",", target: self),
+                    .separator(),
+                    mi("Quit Jot", #selector(NSApplication.terminate(_:)), "q")])
         sub("File", [mi("New Note", #selector(newNote(_:)), "n", target: self),
-                     mi("Quick Capture", #selector(quickCapture(_:)), "n", [.control, .option], target: self),
+                     mi("Quick Capture", #selector(quickCapture(_:)), "", target: self),
+                     mi("Command Palette…", #selector(commandPalette(_:)), "k", target: self),
                      mi("All Notes…", #selector(showLibrary(_:)), "o", target: self),
                      .separator(),
                      mi("Tuck Away", #selector(NSWindow.performClose(_:)), "w"),

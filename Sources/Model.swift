@@ -33,11 +33,19 @@ struct Note: Codable {
     var opacity: CGFloat?
     /// Clicks pass through to whatever is behind the note.
     var clickThrough: Bool?
+    /// The display this note lives on, and its position relative to that display.
+    var screenID: String?
+    var screenOffset: CGPoint?
+    /// Show on every desktop (Space).
+    var allSpaces: Bool?
 
     var title: String {
         let strip = CharacterSet.whitespaces.union(Check.boxes).union(CharacterSet(charactersIn: "•\u{FFFC}"))
-        let first = text.split(whereSeparator: \.isNewline).lazy
-            .map { $0.trimmingCharacters(in: strip) }.first { !$0.isEmpty } ?? ""
+        var first = ""
+        text.enumerateLines { line, stop in   // stops at the first real line (fast on huge notes)
+            let t = line.trimmingCharacters(in: strip)
+            if !t.isEmpty { first = t; stop = true }
+        }
         if first.isEmpty { return text.contains("\u{FFFC}") ? "Image" : "Empty note" }
         return first.count > 40 ? String(first.prefix(40)) + "…" : first
     }
@@ -140,6 +148,21 @@ enum Palette {
     ]
     static let sizes = [11, 12, 13, 14, 15, 17, 20, 24, 30, 36, 48]
 
+    /// Dark Mode versions of the light preset backgrounds (same hue, low brightness).
+    static let darkVariants: [String: String] = [
+        "#FFF4A3": "#4A4424", "#FFD9BA": "#4E3B2C", "#FFD0E0": "#4D2F3B", "#E4D9FF": "#3A3452",
+        "#CFE5FF": "#28394F", "#CFF3DD": "#28433A", "#EFE6D8": "#423C33", "#FAFAF7": "#2D2D30",
+    ]
+
+    /// The colours a note actually shows. In Dark Mode, preset backgrounds switch to their dark
+    /// version and dark text turns light; custom colours are left exactly as picked.
+    static func shown(bg: String, fg: String, dark: Bool) -> (bg: String, fg: String) {
+        guard dark, let d = darkVariants[bg.uppercased()] else { return (bg, fg) }
+        let text = NSColor(hex: fg)
+        let shownFG = text.isDark ? (text.blended(withFraction: 0.82, of: .white) ?? .white).hex : fg
+        return (d, shownFG)
+    }
+
     static func font(_ name: String, _ size: CGFloat) -> NSFont {
         switch name {
         case "System": return .systemFont(ofSize: size)
@@ -158,9 +181,8 @@ enum Palette {
         return base
     }
 
-    static func isAvailable(_ name: String) -> Bool {
-        name.hasPrefix("System") || NSFontManager.shared.availableFontFamilies.contains(name)
-    }
+    private static let installed = Set(NSFontManager.shared.availableFontFamilies)
+    static func isAvailable(_ name: String) -> Bool { name.hasPrefix("System") || installed.contains(name) }
 }
 
 // MARK: - Color helpers
@@ -198,3 +220,12 @@ extension NSColor {
     }
 }
 
+
+extension NSScreen {
+    /// Stable ID of a display (survives unplugging and reconnecting).
+    var uuid: String? {
+        guard let n = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+              let u = CGDisplayCreateUUIDFromDisplayID(n)?.takeRetainedValue() else { return nil }
+        return CFUUIDCreateString(nil, u) as String
+    }
+}

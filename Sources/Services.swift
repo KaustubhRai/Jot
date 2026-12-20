@@ -10,6 +10,11 @@ struct Settings: Codable {
     var snap = true
     var spotlight = true
     var clickThroughTipShown = false
+    var adaptiveColors = true          // preset note colours switch to dark versions in Dark Mode
+    var onboardingDone = false
+    var newNoteColor = "#FFF4A3"
+    var captureKey = HotKey.defaultCapture
+    var paletteKey = HotKey.defaultPalette
 
     init() {}
 
@@ -21,7 +26,24 @@ struct Settings: Codable {
         snap = try c.decodeIfPresent(Bool.self, forKey: .snap) ?? snap
         spotlight = try c.decodeIfPresent(Bool.self, forKey: .spotlight) ?? spotlight
         clickThroughTipShown = try c.decodeIfPresent(Bool.self, forKey: .clickThroughTipShown) ?? clickThroughTipShown
+        adaptiveColors = try c.decodeIfPresent(Bool.self, forKey: .adaptiveColors) ?? adaptiveColors
+        onboardingDone = try c.decodeIfPresent(Bool.self, forKey: .onboardingDone) ?? onboardingDone
+        newNoteColor = try c.decodeIfPresent(String.self, forKey: .newNoteColor) ?? newNoteColor
+        captureKey = try c.decodeIfPresent(HotKey.self, forKey: .captureKey) ?? captureKey
+        paletteKey = try c.decodeIfPresent(HotKey.self, forKey: .paletteKey) ?? paletteKey
     }
+}
+
+/// A global keyboard shortcut (Carbon key code + modifiers). keyCode 0 with no modifiers = off.
+struct HotKey: Codable, Equatable {
+    var keyCode: UInt32
+    var modifiers: UInt32     // Carbon: cmdKey, optionKey, controlKey, shiftKey
+    var display: String
+
+    static let defaultCapture = HotKey(keyCode: 45, modifiers: 0x1000 | 0x0800, display: "⌃⌥N")   // kVK_ANSI_N, control|option
+    static let defaultPalette = HotKey(keyCode: 40, modifiers: 0x1000 | 0x0800, display: "⌃⌥K")   // kVK_ANSI_K
+    static let off = HotKey(keyCode: 0, modifiers: 0, display: "")
+    var isOff: Bool { modifiers == 0 && keyCode == 0 }
 }
 
 /// True when running as a real Jot.app (not a bare test binary).

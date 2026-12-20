@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jot — sticky notes for macOS</title>
+<meta name="description" content="Fast, minimal sticky notes for macOS. Lives in your menu bar. Everything stays on your Mac.">
+<meta property="og:title" content="Jot — sticky notes for macOS">
+<meta property="og:description" content="Fast, minimal sticky notes that live in your menu bar. Free, open source, private.">
+<meta property="og:image" content="icon.png">
+<link rel="icon" href="icon.png">
+<style>
+  :root {
+    --bg: #fbfaf7; --fg: #1d1d1f; --muted: #6e6e73; --line: #e7e4dc; --card: #ffffff;
+    --accent: #e0a800; --ink: #2b2b2e; --code: #f1eee6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141416; --fg: #f2f2f4; --muted: #a1a1a8; --line: #2a2a2e; --card: #1c1c1f; --ink: #f2f2f4; --code: #26262a; }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 17px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
+  a { color: inherit; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+  /* nav */
+  nav { display: flex; align-items: center; justify-content: space-between; padding: 20px 0; }
+  nav .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; text-decoration: none; }
+  nav .brand img { width: 30px; height: 30px; }
+  nav .links a { margin-left: 22px; color: var(--muted); text-decoration: none; font-size: 15px; }
+  nav .links a:hover { color: var(--fg); }
+
+  /* hero */
+  .hero { display: grid; grid-template-columns: 1.05fr 1fr; gap: 48px; align-items: center; padding: 56px 0 72px; }
+  h1 { font-size: clamp(40px, 6vw, 64px); line-height: 1.04; letter-spacing: -0.03em; margin: 0 0 18px; }
+  h1 em { font-style: normal; background: linear-gradient(transparent 62%, #ffe27a 62%); }
+  @media (prefers-color-scheme: dark) { h1 em { background: linear-gradient(transparent 62%, #6b5a17 62%); } }
+  .lede { font-size: 20px; color: var(--muted); margin: 0 0 30px; max-width: 30em; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 13px 22px; border-radius: 12px; font-weight: 600;
+    text-decoration: none; font-size: 16px; border: 1px solid transparent; }
+  .btn.primary { background: var(--fg); color: var(--bg); }
+  .btn.primary:hover { opacity: .88; }
+  .brew { display: inline-flex; align-items: center; gap: 10px; padding: 11px 12px 11px 16px; border-radius: 12px;
+    background: var(--code); border: 1px solid var(--line); font: 14px ui-monospace, "SF Mono", Menlo, monospace; }
+  .brew button { border: 0; background: var(--card); color: var(--fg); border-radius: 8px; padding: 5px 10px; font: 600 12px -apple-system, sans-serif;
+    cursor: pointer; border: 1px solid var(--line); }
+  .small { font-size: 14px; color: var(--muted); margin-top: 14px; }
+
+  /* mock notes */
+  .stage { position: relative; height: 430px; }
+  .note { position: absolute; border-radius: 12px; padding: 34px 18px 16px; box-shadow: 0 22px 50px rgba(0,0,0,.16), 0 2px 6px rgba(0,0,0,.08);
+    font-size: 15px; line-height: 1.5; color: #1f1f1f; }
+  .note::before { content: ""; position: absolute; top: 12px; left: 14px; width: 46px; height: 6px; border-radius: 3px; background: currentColor; opacity: .12; }
+  .note h3 { margin: 0 0 6px; font-size: 24px; letter-spacing: -0.01em; }
+  .note .box { display: flex; gap: 8px; align-items: baseline; }
+  .note .box i { font-style: normal; opacity: .75; }
+  .note .done { text-decoration: line-through; opacity: .45; }
+  .note code { font: 13px ui-monospace, "SF Mono", Menlo, monospace; background: rgba(0,0,0,.07); padding: 1px 5px; border-radius: 4px; }
+  .note a { text-decoration: underline; text-decoration-color: rgba(0,0,0,.35); }
+  .n1 { background: #fff4a3; width: 290px; left: 0; top: 30px; transform: rotate(-2.5deg); }
+  .n2 { background: #e4d9ff; width: 250px; right: 6px; top: 0; transform: rotate(2deg); }
+  .n3 { background: linear-gradient(135deg, #5b4bd6, #e0457b); color: #fff; width: 250px; right: 30px; top: 210px; transform: rotate(-1deg); }
+  .n3 code { background: rgba(255,255,255,.18); }
+  .collapsed { position: absolute; left: 30px; bottom: 64px; width: 230px; background: #cfe5ff; border-radius: 10px; padding: 7px 14px;
+    font: 600 13px -apple-system, sans-serif; color: #1f1f1f; box-shadow: 0 10px 26px rgba(0,0,0,.14); }
+  .capture { position: absolute; left: 20px; right: 20px; bottom: -34px; background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+    padding: 14px 16px; display: flex; gap: 12px; align-items: center; box-shadow: 0 18px 40px rgba(0,0,0,.15); font-size: 16px; }
+  .capture .k { margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .capture .ic { width: 22px; height: 22px; border-radius: 6px; background: #e0a800; flex: none; }
+
+  /* sections */
+  section { padding: 72px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 34px; letter-spacing: -0.02em; margin: 0 0 10px; }
+  .sub { color: var(--muted); margin: 0 0 40px; font-size: 18px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+  .f { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; }
+  .f .g { display: inline-flex; align-items: center; justify-content: center; min-width: 38px; height: 38px; padding: 0 9px; border-radius: 10px;
+    font: 600 15px -apple-system, sans-serif; margin-bottom: 14px; color: #1f1f1f; }
+  .f h4 { margin: 0 0 6px; font-size: 17px; }
+  .f p { margin: 0; color: var(--muted); font-size: 15px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 16px; }
+  td { padding: 12px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td:first-child { width: 42%; }
+  kbd { font: 600 13px -apple-system, sans-serif; background: var(--code); border: 1px solid var(--line); border-bottom-width: 2px;
+    padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
+  .md { font: 14px ui-monospace, "SF Mono", Menlo, monospace; background: var(--code); padding: 2px 6px; border-radius: 5px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; }
+  .two > div, .hero > div { min-width: 0; }
+
+  .privacy { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 18px; }
+  .privacy div { padding: 22px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+  .privacy b { display: block; font-size: 17px; margin-bottom: 6px; }
+  .privacy span { color: var(--muted); font-size: 15px; }
+
+  .install ol { padding-left: 20px; margin: 0; }
+  .install li { margin-bottom: 12px; }
+  pre { background: var(--code); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; overflow-x: auto;
+    font: 14px/1.6 ui-monospace, "SF Mono", Menlo, monospace; margin: 8px 0 0; }
+
+  footer { padding: 40px 0 60px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+
+  @media (max-width: 860px) {
+    .hero, .two { grid-template-columns: 1fr; }
+    .grid, .privacy { grid-template-columns: 1fr 1fr; }
+    .stage { height: 470px; margin-top: 10px; }
+    nav .links a:not(.gh) { display: none; }
+  }
+  @media (max-width: 560px) {
+    .grid, .privacy { grid-template-columns: 1fr; }
+    .n2 { display: none; }
+    .n3 { right: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a class="brand" href="#"><img src="icon.png" alt="">Jot</a>
+    <div class="links">
+      <a href="#features">Features</a>
+      <a href="#shortcuts">Shortcuts</a>
+      <a href="#install">Install</a>
+      <a class="gh" href="https://github.com/KaustubhRai/Jot">GitHub</a>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div>
+      <h1>Sticky notes,<br><em>done right.</em></h1>
+      <p class="lede">Jot lives in your menu bar. Press a shortcut, write, get back to work. Checklists, markdown, reminders and a search that finds everything. Fast, native and private.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/KaustubhRai/Jot/releases/latest/download/Jot.dmg">Download for Mac</a>
+        <span class="brew"><span id="brewcmd">brew install --cask kaustubhrai/jot/jot</span><button onclick="copyBrew(this)">Copy</button></span>
+      </div>
+      <p class="small">Free and open source · macOS 14+ · Apple Silicon &amp; Intel · ~1.5 MB</p>
+    </div>
+    <div class="stage" aria-hidden="true">
+      <div class="note n1">
+        <h3>Weekend</h3>
+        <div class="box"><i>☐</i> farmers market</div>
+        <div class="box done"><i>☑</i> call mom</div>
+        <div>• bring the <b>camera</b></div>
+        <div>• check <code>trains.app</code></div>
+      </div>
+      <div class="note n2">
+        <b>Ideas</b><br>
+        Notes that show up only<br>when you <i>need</i> them.<br>
+        <a>jot.app/roadmap</a>
+      </div>
+      <div class="note n3">
+        <b>⏰ Standup 9:30</b><br>
+        ship <code>v2</code> settings<br>
+        demo the palette
+      </div>
+      <div class="collapsed">▸ Groceries</div>
+      <div class="capture"><span class="ic"></span>Call Sam about the <b>budget</b><span class="k">⏎ save · ⌘⏎ open</span></div>
+    </div>
+  </header>
+
+  <section id="features">
+    <h2>Everything a sticky note should do.</h2>
+    <p class="sub">And nothing that gets in the way.</p>
+    <div class="grid">
+      <div class="f"><span class="g" style="background:#fff4a3">⌃⌥N</span><h4>Quick capture</h4><p>A box at your cursor, from any app. Type, press ⏎, it’s a note. You never leave what you were doing.</p></div>
+      <div class="f"><span class="g" style="background:#e4d9ff">⌘K</span><h4>Find anything</h4><p>A command palette that fuzzy-searches every note and every action. Jump straight there.</p></div>
+      <div class="f"><span class="g" style="background:#cff3dd">☑</span><h4>Checklists that stay</h4><p>Tick an item and it’s crossed out, not gone. Untick it and it’s back.</p></div>
+      <div class="f"><span class="g" style="background:#ffd9ba">**</span><h4>Markdown as you type</h4><p><span class="md">[]</span> <span class="md">-</span> <span class="md">#</span> <span class="md">**bold**</span> <span class="md">`code`</span> turn into the real thing instantly. Links are clickable.</p></div>
+      <div class="f"><span class="g" style="background:#ffd0e0">⏰</span><h4>Reminders</h4><p>Type “5pm” or “tomorrow 9am”. The note pops up and gives a little shake when it’s time.</p></div>
+      <div class="f"><span class="g" style="background:#cfe5ff">▸</span><h4>Fold to a title</h4><p>Double-click the top and a note becomes a slim strip. Your screen stays clear.</p></div>
+      <div class="f"><span class="g" style="background:#efe6d8">🖼</span><h4>Pictures &amp; GIFs</h4><p>Paste images into the text, or set a photo or GIF as the background. It fills the note at any size.</p></div>
+      <div class="f"><span class="g" style="background:#e4d9ff">▦</span><h4>Groups, snap &amp; tidy</h4><p>Show or hide “Work” and “Personal” at once. Notes snap to edges and line up in one click.</p></div>
+      <div class="f"><span class="g" style="background:#fff4a3">Aa</span><h4>Make it yours</h4><p>Any font, any colour, opacity, keep-on-top, click-through overlays. Colours follow Dark Mode.</p></div>
+    </div>
+  </section>
+
+  <section id="shortcuts">
+    <div class="two">
+      <div>
+        <h2>Keyboard first.</h2>
+        <p class="sub">Every shortcut can be changed in Settings.</p>
+        <table>
+          <tr><td><kbd>⌃⌥N</kbd></td><td>Quick capture, from any app</td></tr>
+          <tr><td><kbd>⌃⌥K</kbd> or <kbd>⌘K</kbd></td><td>Search notes &amp; actions</td></tr>
+          <tr><td><kbd>⌘N</kbd></td><td>New note</td></tr>
+          <tr><td><kbd>⌘M</kbd></td><td>Fold to title</td></tr>
+          <tr><td><kbd>⌘T</kbd></td><td>Keep on top</td></tr>
+          <tr><td><kbd>⌥⌘T</kbd></td><td>Tidy up</td></tr>
+          <tr><td><kbd>⌘⇧L</kbd></td><td>Checkbox</td></tr>
+        </table>
+      </div>
+      <div>
+        <h2>&nbsp;</h2>
+        <p class="sub">&nbsp;</p>
+        <table>
+          <tr><td><kbd>⌘B</kbd> <kbd>⌘I</kbd></td><td>Bold, italic</td></tr>
+          <tr><td><kbd>⌘E</kbd> <kbd>⌘⇧X</kbd></td><td>Code, strikethrough</td></tr>
+          <tr><td><kbd>⌘+</kbd> <kbd>⌘−</kbd></td><td>Bigger / smaller text</td></tr>
+          <tr><td><kbd>⌘O</kbd></td><td>All Notes &amp; Trash</td></tr>
+          <tr><td><kbd>⌘⇧E</kbd> <kbd>⌘P</kbd></td><td>Export Markdown / PDF</td></tr>
+          <tr><td><kbd>⌘W</kbd></td><td>Tuck away</td></tr>
+          <tr><td><kbd>⌘,</kbd></td><td>Settings</td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Yours. Only yours.</h2>
+    <p class="sub">Jot never connects to the internet.</p>
+    <div class="privacy">
+      <div><b>On your Mac</b><span>Notes live in a folder on your Mac. No account, no cloud, no tracking.</span></div>
+      <div><b>Backed up daily</b><span>A copy every day you change something; the last 30 kept. Restore in two clicks.</span></div>
+      <div><b>Light as air</b><span>No background work while you’re not using it. Opens hundreds of notes instantly.</span></div>
+    </div>
+  </section>
+
+  <section id="install" class="install">
+    <div class="two">
+      <div>
+        <h2>Install</h2>
+        <ol>
+          <li><b>Homebrew</b>
+<pre>brew tap kaustubhrai/jot https://github.com/KaustubhRai/Jot
+brew install --cask kaustubhrai/jot/jot</pre></li>
+          <li><b>Or download</b> <a href="https://github.com/KaustubhRai/Jot/releases/latest/download/Jot.dmg">Jot.dmg</a>, open it and drag Jot to Applications.</li>
+        </ol>
+      </div>
+      <div>
+        <h2>&nbsp;</h2>
+        <p class="sub" style="margin-bottom:12px">First launch of the download:</p>
+        <p style="margin:0">Jot isn’t notarized by Apple yet, so macOS asks first. Open <b>System Settings → Privacy &amp; Security</b> and click <b>Open Anyway</b>. Or run:</p>
+        <pre>xattr -dr com.apple.quarantine /Applications/Jot.app</pre>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>Jot · free and open source</span>
+    <span><a href="https://github.com/KaustubhRai/Jot">GitHub</a> · <a href="https://github.com/KaustubhRai/Jot/releases">Releases</a> · <a href="https://github.com/KaustubhRai/Jot/issues">Report an issue</a></span>
+  </footer>
+</div>
+<script>
+  // Copy the Homebrew commands (tap + install) to the clipboard.
+  function copyBrew(b) {
+    navigator.clipboard.writeText("brew tap kaustubhrai/jot https://github.com/KaustubhRai/Jot && brew install --cask kaustubhrai/jot/jot")
+      .then(() => { b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500); });
+  }
+</script>
+</body>
+</html>

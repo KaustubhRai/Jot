@@ -130,12 +130,18 @@ final class JotTextView: NSTextView {
 
 final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMenuItemValidation {
     var note: Note
-    let window: NSWindow
-    let textView: JotTextView
-    private let scroll = NSScrollView()
-    private let bar = DragBar()
-    private let backdrop = BackdropView()
-    private let titleLabel = PassLabel(labelWithString: "")
+    // The window and editor are only built when the note is first shown:
+    // a tucked-away note is just data (no window, ~no memory).
+    private var _window: NSWindow?
+    private var _textView: JotTextView?
+    var window: NSWindow { buildUI(); return _window! }
+    var textView: JotTextView { buildUI(); return _textView! }
+    var hasUI: Bool { _window != nil }
+    var isVisible: Bool { _window?.isVisible ?? false }
+    private var scroll: NSScrollView!
+    private var bar: DragBar!
+    private var backdrop: BackdropView!
+    private var titleLabel: PassLabel!
     private var buttons: [NSButton] = []
     private var formatButtons: [(NSAttributedString.Key?, NSButton)] = []
     private var rightButtons: [NSButton] = []
@@ -158,16 +164,32 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMe
     static let linkDetector = try! NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     var ts: NSTextStorage { textView.textStorage! }
-    var fg: NSColor { NSColor(hex: note.fg) }
+    /// Colours as shown right now (preset colours follow Dark Mode when that setting is on).
+    var shownColors: (bg: String, fg: String) {
+        let dark = Store.shared.settings.adaptiveColors
+            && NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return Palette.shown(bg: note.bg, fg: note.fg, dark: dark)
+    }
+    var fg: NSColor { NSColor(hex: shownColors.fg) }
+    /// Set while Jot itself moves the window (so it isn't taken as the user choosing a new home).
+    private var relocating = false
     var isCollapsed: Bool { note.collapsed == true }
 
     init(note: Note) {
         self.note = note
-        window = NSWindow(contentRect: note.frame,
-                          styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
-                          backing: .buffered, defer: true)
-        textView = JotTextView(usingTextLayoutManager: false)
         super.init()
+    }
+
+    private func buildUI() {
+        guard _window == nil else { return }
+        _window = NSWindow(contentRect: note.frame,
+                           styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
+                           backing: .buffered, defer: true)
+        _textView = JotTextView(usingTextLayoutManager: false)
+        scroll = NSScrollView()
+        bar = DragBar()
+        backdrop = BackdropView()
+        titleLabel = PassLabel(labelWithString: "")
         setupWindow()
         setupText()
         setupBar()
@@ -179,17 +201,21 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMe
 
     /// The note with its formatted text captured, for saving.
     func snapshot() -> Note {
+        guard hasUI else { return note }     // never shown: the loaded data is already current
         var n = note
         n.text = textView.string
-        n.spans = RichText.spans(from: ts)
+        if cachedSpans == nil { cachedSpans = RichText.spans(from: ts) }   // only re-read text that changed
+        n.spans = cachedSpans
         return n
     }
+    private var cachedSpans: [Span]?
 
     /// Replace all text (used by quick capture and the welcome note); markdown is converted.
     func setText(_ s: String) {
         ts.setAttributedString(NSAttributedString(string: s, attributes: visual([:])))
         Markdown.convertAll(self)
         note.text = textView.string
+        cachedSpans = nil
         render()
         updateTitle()
     }
@@ -197,7 +223,9 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMe
     // MARK: Setup
 
     private func setupWindow() {
-        window.setFrame(note.frame, display: false)
+        relocating = true
+        window.setFrame(Store.shared.resolvedFrame(for: note), display: false)
+        relocating = false
         window.isReleasedWhenClosed = false
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -365,8 +393,8 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMe
 
     // MARK: Style
 
-    private func applyStyle() {
-        let bg = NSColor(hex: note.bg)
+    func applyStyle() {
+        let bg = NSColor(hex: shownColors.bg)
         window.backgroundColor = bg
         window.appearance = NSAppearance(named: bg.isDark ? .darkAqua : .aqua)
         backdrop.setDim(bg, note.bgDim ?? 0.35)
@@ -384,7 +412,7 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMe
     /// Pin, opacity, click-through, reminder bell.
     private func applyWindowState() {
         window.level = note.pinned ? .floating : .normal
-        window.collectionBehavior = note.pinned ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.managed]
+        window.collectionBehavior = note.pinned || note.allSpaces == true ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.managed]
         pinButton.image = NSImage(systemSymbolName: note.pinned ? "pin.fill" : "pin", accessibilityDescription: nil)
         window.alphaValue = note.opacity ?? 1
         window.ignoresMouseEvents = note.clickThrough == true
@@ -470,11 +498,28 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMe
         return att
     }
 
-    /// Recompute how all text looks from its `jot.*` attributes, plus list lines and links.
-    func render() {
-        fontCache.removeAll(keepingCapacity: true)
-        let full = NSRange(location: 0, length: ts.length)
-        hasImages = false
+    /// Text range touched since the last render (typing re-styles just these paragraphs).
+    private var pendingEdit: NSRange?
+
+    /// Re-style only the paragraphs that were edited.
+    private func renderPending() {
+        guard let e = pendingEdit else { return }
+        pendingEdit = nil
+        let len = ts.length
+        let loc = min(e.location, len)
+        let r = NSRange(location: loc, length: min(e.length, len - loc))
+        render((ts.string as NSString).paragraphRange(for: r))
+    }
+
+    /// Recompute how text looks from its `jot.*` attributes, plus list lines and links.
+    /// `range` = only those (whole) paragraphs; nil = everything (style changes, loading).
+    func render(_ range: NSRange? = nil) {
+        if range == nil {
+            fontCache.removeAll(keepingCapacity: true)
+            hasImages = false
+            pendingEdit = nil
+        }
+        let full = range ?? NSRange(location: 0, length: ts.length)
         if full.length > 0 {
             let ns = ts.string as NSString
             ts.beginEditing()
@@ -491,8 +536,8 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMe
             let boxFont = NSFont.systemFont(ofSize: note.size * 1.12)
             let boxIndent = ("☐ " as NSString).size(withAttributes: [.font: boxFont]).width
             let bulletIndent = ("• " as NSString).size(withAttributes: [.font: Palette.font(note.font, note.size)]).width
-            var loc = 0
-            while loc < ns.length {
+            var loc = full.location
+            while loc < NSMaxRange(full) {
                 let pr = ns.paragraphRange(for: NSRange(location: loc, length: 0))
                 if pr.length > 0 {
                     let c0 = ns.character(at: pr.location)
@@ -514,7 +559,7 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMe
                 }
                 loc = NSMaxRange(pr)
             }
-            for m in Self.linkDetector.matches(in: ts.string, range: full) {
+            for m in Self.linkDetector.matches(in: ts.string, range: full) {   // links never span paragraphs
                 if let u = m.url { ts.addAttribute(.link, value: u, range: m.range) }
             }
             ts.endEditing()
@@ -546,15 +591,39 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMe
     }
 
     func hide() {
+        guard hasUI else { note.isOpen = false; changed(); return }
         if textView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, note.bgImage == nil {
             Store.shared.discard(self); return
         }
         note.isOpen = false
         window.orderOut(nil)
         changed()
+        releaseUISoon()
+    }
+
+    /// After a note is put away, free its window and editor (rebuilt in a few ms when shown again).
+    func releaseUISoon() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.hasUI, !self.window.isVisible else { return }
+            self.releaseUI()
+        }
+    }
+
+    private func releaseUI() {
+        guard hasUI else { return }
+        note = snapshot()          // keep text & formatting as data
+        cachedSpans = nil
+        teardown()
+        _window = nil; _textView = nil
+        scroll = nil; bar = nil; backdrop = nil; titleLabel = nil
+        buttons = []; formatButtons = []; rightButtons = []
+        listButton = nil; pinButton = nil; bellButton = nil; collapsedFormat = nil
+        attachments = [:]; fontCache = [:]
+        hovering = false; hasImages = false; pendingEdit = nil
     }
 
     func teardown() {
+        guard hasUI else { return }
         window.delegate = nil
         textView.delegate = nil
         window.orderOut(nil)
@@ -888,6 +957,7 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMe
         note.remindAt = d
         if d != nil { Notify.requestPermission() }
         applyWindowState(); changed()
+        Store.shared.scheduleReminders()
     }
 
     @objc private func remindPreset(_ s: NSMenuItem) { setReminder(s.representedObject as? Date) }
@@ -1101,6 +1171,7 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMe
         m.addItem(op)
         add(m, "Click-Through Overlay", #selector(toggleClickThrough(_:)), on: note.clickThrough == true)
         add(m, "Keep on Top", #selector(togglePin(_:)), on: note.pinned)
+        add(m, "Show on All Desktops", #selector(toggleAllSpaces(_:)), on: note.pinned || note.allSpaces == true)
         add(m, isCollapsed ? "Expand  (⌘M)" : "Collapse to Title  (⌘M)", #selector(toggleCollapse(_:)))
         m.addItem(.separator())
 
@@ -1176,6 +1247,8 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMe
 
     func textView(_ tv: NSTextView, shouldChangeTextIn r: NSRange, replacementString s: String?) -> Bool {
         if !converting { lastTyped = (r.length == 0 && s?.count == 1) ? s : nil }
+        let edit = NSRange(location: r.location, length: max(s.map { ($0 as NSString).length } ?? r.length, 1))
+        pendingEdit = pendingEdit.map { NSUnionRange($0, edit) } ?? edit
         return true
     }
 
@@ -1188,7 +1261,8 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMe
         }
         note.text = textView.string
         note.modified = Date()
-        render()
+        cachedSpans = nil
+        renderPending()
         updateTitle()
         changed()
     }
@@ -1200,9 +1274,29 @@ final class NoteController: NSObject, NSWindowDelegate, NSTextViewDelegate, NSMe
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { hide(); return false }
 
-    func windowDidMove(_ notification: Notification) { note.frame = window.frame; changed() }
-    func windowDidResize(_ notification: Notification) {
+    /// Remember which display the note is on (and where on it), so it returns there.
+    private func rememberHome() {
         note.frame = window.frame
+        guard !relocating, let s = window.screen ?? NSScreen.screens.first(where: { $0.frame.intersects(window.frame) }) else { return }
+        note.screenID = s.uuid
+        note.screenOffset = CGPoint(x: window.frame.minX - s.frame.minX, y: window.frame.minY - s.frame.minY)
+    }
+
+    func relocate(to f: CGRect) {
+        guard hasUI, f != window.frame else { return }
+        relocating = true
+        window.setFrame(f, display: true)
+        relocating = false
+    }
+
+    @objc func toggleAllSpaces(_ sender: Any?) {
+        note.allSpaces = note.allSpaces == true ? nil : true
+        applyWindowState(); changed()
+    }
+
+    func windowDidMove(_ notification: Notification) { rememberHome(); changed() }
+    func windowDidResize(_ notification: Notification) {
+        rememberHome()
         layoutBar()
         if hasImages { render() }      // re-fit inline images to the new width
         changed()
