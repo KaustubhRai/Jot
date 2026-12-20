@@ -8,7 +8,7 @@ func moreFeatureTests() {
     section("Lazy windows")
     let lazy = st.newNote(text: "keep **this** bold")
     lazy.hide()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    waitUntil { !lazy.hasUI }
     check(!lazy.hasUI, "a tucked-away note releases its window")
     check(lazy.note.spans?.contains { $0.t == "this" && $0.b == true } == true, "its text and formatting are kept")
     lazy.show(focus: false)

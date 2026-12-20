@@ -43,3 +43,13 @@ func attr(_ c: NoteController, _ k: NSAttributedString.Key, at word: String) -> 
     let r = (c.textView.string as NSString).range(of: word)
     return r.location == NSNotFound ? nil : c.ts.attribute(k, at: r.location, effectiveRange: nil)
 }
+
+/// Let the app run until `condition` is true (or `timeout` passes). Slow CI machines need longer than a laptop.
+@discardableResult
+func waitUntil(timeout: TimeInterval = 15, _ condition: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() && Date() < deadline {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
+    return condition()
+}

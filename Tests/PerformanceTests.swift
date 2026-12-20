@@ -65,7 +65,8 @@ func performanceTests() {
         return Double(info.resident_size) / 1_048_576
     }
     for (i, c) in st.controllers.enumerated() where i >= 20 { c.hide() }
-    RunLoop.main.run(until: Date().addingTimeInterval(0.3))     // let windows be released
+    let released = measure(1) { waitUntil { st.controllers.filter(\.hasUI).count <= 21 } }   // windows are freed just after hiding
+    print("    released 480 windows in \(Int(released)) ms")
     let withUI = st.controllers.filter(\.hasUI).count
     print("    notes holding a window: \(withUI) of \(st.controllers.count)")
     check(withUI <= 21, "tucked-away notes release their windows (\(withUI) still built)")
