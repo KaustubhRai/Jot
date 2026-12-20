@@ -37,8 +37,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "build/Jot-$VERSION.dmg" build/Jot.dmg \
-            --title "Jot $VERSION" --generate-notes
+          # Re-running a release replaces its files instead of failing.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "build/Jot-$VERSION.dmg" build/Jot.dmg --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "build/Jot-$VERSION.dmg" build/Jot.dmg \
+              --title "Jot $VERSION" --generate-notes
+          fi
 
       - name: Update Homebrew cask on main
         run: |
@@ -46,6 +51,10 @@ jobs:
           git checkout -- .                      # drop the build-time Info.plist edit
           git fetch origin main
           git checkout -B main origin/main
+          if [ ! -f Casks/jot.rb ]; then
+            echo "::error::main on GitHub has no Casks/jot.rb. Push main (git push) before pushing the tag, then re-run."
+            exit 1
+          fi
           sed -i '' -E "s/^  version \".*\"/  version \"$VERSION\"/; s/^  sha256 .*/  sha256 \"$SHA\"/" Casks/jot.rb
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
